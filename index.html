@@ -3,35 +3,82 @@
 <title>Czujnik przyspieszeń</title>
 <style>
 body{font-family:sans-serif;background:#111;color:#eee;margin:8px}
-canvas{width:100%;height:60vh;background:#000;border:1px solid #444}
+canvas{width:100%;height:60vh;background:#000;border:1px solid #444;display:block}
 span{margin-right:12px}
+button{background:#222;color:#eee;border:1px solid #555;padding:6px 10px;margin:6px 4px 6px 0;border-radius:4px;font-size:14px}
+button.on{background:#58f;border-color:#58f;color:#000}
 </style></head><body>
-<h3>Przyspieszenia [g] <small id="st" style="font-weight:normal;color:#999">łączenie...</small></h3>
-<div><span style="color:#f55">X: <b id="x">0</b></span>
-<span style="color:#5f5">Y: <b id="y">0</b></span>
-<span style="color:#58f">Z: <b id="z">0</b></span></div>
+<h3>Przyspieszenia <small id="st" style="font-weight:normal;color:#999">łączenie...</small></h3>
+<div><span style="color:#f55">X: <b id="x">0</b> g</span>
+<span style="color:#5f5">Y: <b id="y">0</b> g</span>
+<span style="color:#58f">Z: <b id="z">0</b> g</span></div>
+<div>Zakres:
+<button data-r="2">±2 g</button><button data-r="4" class="on">±4 g</button><button data-r="8">±8 g</button><button data-r="16">±16 g</button></div>
 <canvas id="c"></canvas>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 const TOPIC='acc-car-k7x92qpldane';
+const FS=50;
+const N=300;
 const c=document.getElementById('c'),ctx=c.getContext('2d');
-const N=300,data=[[],[],[]],cols=['#f55','#5f5','#58f'],R=4;
-function resize(){c.width=c.clientWidth;c.height=c.clientHeight}
+const data=[[],[],[]],cols=['#f55','#5f5','#58f'];
+let R=4,W=0,H=0;
+const ML=46,MR=10,MT=10,MB=26;
+
+function resize(){
+  const d=window.devicePixelRatio||1;
+  W=c.clientWidth;H=c.clientHeight;
+  c.width=W*d;c.height=H*d;
+  ctx.setTransform(d,0,0,d,0,0);
+}
 resize();addEventListener('resize',resize);
+
+document.querySelectorAll('button[data-r]').forEach(b=>{
+  b.onclick=()=>{
+    R=Number(b.dataset.r);
+    document.querySelectorAll('button[data-r]').forEach(x=>x.classList.toggle('on',x===b));
+  };
+});
+
 function draw(){
-  ctx.clearRect(0,0,c.width,c.height);
-  ctx.strokeStyle='#333';ctx.beginPath();
-  for(let g=-R;g<=R;g++){const y=c.height/2-g*c.height/(2*R);ctx.moveTo(0,y);ctx.lineTo(c.width,y);}
-  ctx.stroke();
+  ctx.clearRect(0,0,W,H);
+  const pw=W-ML-MR,ph=H-MT-MB;
+  const Y=g=>MT+ph/2-g*ph/(2*R);
+  ctx.font='11px sans-serif';
+  const step=R<=2?0.5:(R<=4?1:(R<=8?2:4));
+  ctx.textAlign='right';ctx.textBaseline='middle';
+  for(let g=-R;g<=R+1e-9;g+=step){
+    const y=Y(g);
+    ctx.strokeStyle=Math.abs(g)<1e-9?'#888':'#2a2a2a';
+    ctx.beginPath();ctx.moveTo(ML,y);ctx.lineTo(W-MR,y);ctx.stroke();
+    ctx.fillStyle='#aaa';
+    ctx.fillText(g.toFixed(step<1?1:0),ML-6,y);
+  }
+  const T=N/FS;
+  ctx.textAlign='center';ctx.textBaseline='top';
+  for(let s=0;s<=T;s++){
+    const x=ML+pw*(1-s/T);
+    ctx.strokeStyle='#2a2a2a';
+    ctx.beginPath();ctx.moveTo(x,MT);ctx.lineTo(x,MT+ph);ctx.stroke();
+    ctx.fillStyle='#aaa';
+    ctx.fillText(s===0?'teraz':'-'+s+' s',x,MT+ph+6);
+  }
+  ctx.strokeStyle='#555';ctx.strokeRect(ML,MT,pw,ph);
+  ctx.fillStyle='#aaa';ctx.textAlign='left';ctx.textBaseline='top';
+  ctx.fillText('[g]',4,MT-2);
+  ctx.save();ctx.beginPath();ctx.rect(ML,MT,pw,ph);ctx.clip();
   for(let k=0;k<3;k++){
-    ctx.strokeStyle=cols[k];ctx.beginPath();
+    ctx.strokeStyle=cols[k];ctx.lineWidth=1.5;ctx.beginPath();
+    const len=data[k].length;
     data[k].forEach((v,i)=>{
-      const px=i*c.width/(N-1),py=c.height/2-v*c.height/(2*R);
+      const px=ML+pw-(len-1-i)*pw/(N-1),py=Y(v);
       i?ctx.lineTo(px,py):ctx.moveTo(px,py);
     });
     ctx.stroke();
   }
+  ctx.restore();
 }
+
 const client=mqtt.connect('wss://broker.emqx.io:8084/mqtt');
 client.on('connect',()=>{st.textContent='połączono, czekam na dane';client.subscribe(TOPIC)});
 client.on('close',()=>{st.textContent='brak połączenia'});
